@@ -1,0 +1,7 @@
+{
+  "project": "Spring AI",
+  "assets": {
+    "include": ["_images/"],
+    "exclude": ["/_/img/"]
+  }
+}
