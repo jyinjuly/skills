@@ -1,5 +1,5 @@
 ---
-name: bilingual-doc
+name: obsidian-doc-bilingual
 description: 抓取英文文档并翻译成中文，输出中英对照的 Markdown 笔记，适用于 Obsidian。可处理 Spring AI 参考文档或任意静态英文文档站。当用户给出“源文档”和“目标文档”，要求抓取网页、写入指定笔记并翻译（原文与译文共存）时使用。参数：source（URL 或本地文件路径）与 target（.md 目标路径），可选 assets/layout/link_mode。
 ---
 
@@ -77,7 +77,7 @@ skill 根目录的 `config.json` 是站点预设，脚本会自动读取：
 
 ```powershell
 $py = '<load_workspace_dependencies 返回的 python.exe>'
-$fetcher = '.dsh\skills\bilingual-doc\scripts\fetch_assets.py'
+$fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 & $py $fetcher --source-url $source --target $target --dry-run
 & $py $fetcher --source-url $source --target $target
 ```
@@ -196,7 +196,7 @@ $fetcher = '.dsh\skills\bilingual-doc\scripts\fetch_assets.py'
 
    ```powershell
    $py = '<load_workspace_dependencies 返回的 python.exe>'
-   $relink = '.dsh\skills\bilingual-doc\scripts\relink_vault.py'
+   $relink = '.dsh\skills\obsidian-doc-bilingual\scripts\relink_vault.py'
    & $py $relink --vault (Get-Location).Path --dry-run
    & $py $relink --vault (Get-Location).Path
    ```
@@ -269,7 +269,7 @@ $fetcher = '.dsh\skills\bilingual-doc\scripts\fetch_assets.py'
 
 ```powershell
 $py = '<load_workspace_dependencies 返回的 python.exe>'
-$relink = '.dsh\skills\bilingual-doc\scripts\relink_vault.py'
+$relink = '.dsh\skills\obsidian-doc-bilingual\scripts\relink_vault.py'
 & $py $relink --vault (Get-Location).Path --dry-run
 & $py $relink --vault (Get-Location).Path
 ```
@@ -279,7 +279,7 @@ $relink = '.dsh\skills\bilingual-doc\scripts\relink_vault.py'
 ## 调用示例
 
 ```text
-使用 bilingual-doc，
+使用 obsidian-doc-bilingual，
 源文档：https://docs.spring.io/spring-ai/reference/api/session/chat-client.html
 目标文档：Reference/Session Memory/ChatClient Integration.md
 ```

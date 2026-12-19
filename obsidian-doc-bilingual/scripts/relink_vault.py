@@ -34,7 +34,7 @@ LINK_MODE_RE = re.compile(r"(?m)^link_mode:\s*(\S+)\s*$")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 
-USER_AGENT = "Mozilla/5.0 (compatible; dsh-bilingual-doc/1.0)"
+USER_AGENT = "Mozilla/5.0 (compatible; dsh-obsidian-doc-bilingual/1.0)"
 
 
 def make_ssl_context(insecure: bool) -> ssl.SSLContext:

@@ -29,7 +29,7 @@ ALLOWED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"}
 TAG_RE = re.compile(r"<(img|source)\b[^>]*>", re.I)
 MAIN_RE = re.compile(r"<main\b[^>]*>(.*?)</main>", re.I | re.S)
 ARTICLE_RE = re.compile(r"<article\b[^>]*>(.*?)</article>", re.I | re.S)
-USER_AGENT = "Mozilla/5.0 (compatible; dsh-bilingual-doc/1.0)"
+USER_AGENT = "Mozilla/5.0 (compatible; dsh-obsidian-doc-bilingual/1.0)"
 
 
 def make_ssl_context(insecure: bool) -> ssl.SSLContext:
