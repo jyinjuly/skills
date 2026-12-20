@@ -128,7 +128,7 @@ labs/core-features/
 │   ├── pom.xml
 │   └── src/
 │       ├── main/java/.../CoreFeaturesTestsApplication.java
-│       ├── main/resources/application.properties
+│       ├── main/resources/application.yml
 │       └── test/java/.../MultimodalityTest.java
 ├── chat-client/                    # 普通叶子 jar 项目
 ├── memory/                         # 有子目录 → pom
@@ -168,7 +168,7 @@ labs/core-features/
 
 ```text
 src/main/java/<package path>/<App>Application.java
-src/main/resources/application.properties
+src/main/resources/application.yml
 src/test/java/<package path>/<Doc>Test.java
 ```
 
@@ -176,7 +176,17 @@ src/test/java/<package path>/<Doc>Test.java
 - 启动类名：原目录显示名转 PascalCase（保留 AI/MCP/API 等大写）+ `Application`。如 `OverviewApplication`、`OpenAIApplication`、`OpenAICompatibleEndpointsApplication`、`JitLLMCommunityApplication`。
 - 合成容器：父显示名 + ` Tests` + `Application`。如 `CoreFeaturesTestsApplication`、`MemoryTestsApplication`。
 - 类名过长触发缩写规则（例如 `RetrievalAugmentedGenerationTestsApplication` 44 字符会顶破 Windows 路径）→ 用父目录词首缩写 + `TestsApplication`，故 RAG 容器是 **`RAGTestsApplication`**（文件路径约239字符）。这是刻意保留。
-- `application.properties` 写 `spring.application.name=<artifactId>`。
+- 每个应用只有一个 `application.yml`（不再生成 `application.properties`），内容为：
+
+  ```yaml
+  server:
+    port: 8080
+  spring:
+    application:
+      name: overview
+  ```
+
+  `spring.application.name` 等于 `<artifactId>`。`server.port` 从 **8080 开始依次加 1**，按 **Maven reactor 预序**分配：根 `sortspec` 的顶层模块顺序 → 每个聚合模块的 `<modules>` 文档顺序（合成 `*-tests` 追加在父模块末尾）→ 遇到 jar 应用即分配下一个端口。44 个 jar 应用依次得到 **8080–8123**，无重复无空缺；第一个 `overview=8080`，最后一个 `resources=8123`。完整表在 `references/spring-ai-2.1.1-ports.md`。
 - 纯 `pom` 聚合模块和根 `labs` 不生成 `src/main` 或启动类。
 - 启动后没有 Controller 返回 404 是正常，日志出现 `Tomcat started on port 8080 (http)` / `Started OverviewApplication` 即服务启动成功。
 
@@ -213,7 +223,7 @@ class AIConceptsTest {
 
 - 每个类：`@Slf4j`、`@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)`，并注入 `@LocalServerPort private int port;`。`LocalServerPort` 在 Boot 4.2 的包是 `org.springframework.boot.test.web.server.LocalServerPort`。
 - 方法用 `contextLoads()`（或保留用户已有的等价测试方法），不能空类；当前都是上下文加载占位，后续按文档补真实断言。
-- 全部测试会真实启动对应模块的随机端口 Tomcat；44 个模块各有一个可发现的 `@SpringBootApplication`，因此不会出现“Unable to find a @SpringBootConfiguration”。
+- 全部测试会真实启动对应模块的**随机端口** Tomcat（`RANDOM_PORT` 会覆盖 `application.yml` 的固定 `server.port`，所以全量测试不冲突）；44 个模块各有一个可发现的 `@SpringBootApplication`，因此不会出现“Unable to find a @SpringBootConfiguration”。
 - `@SpringBootTest(RANDOM_PORT)` 必须有 Web 容器；若只有 `spring-boot-starter` 会失败。根 POM 的 `spring-boot-starter-webmvc` 供给了它。
 - `lombok` 的 provided scope 对测试编译/运行可见；若使用别的 scope 或漏依赖，`@Slf4j` 编译失败。
 - 类注释链接格式必须严格：
@@ -242,8 +252,8 @@ class AIConceptsTest {
 4. **Spring AI 2.1.1 基线**（用于对账）：
    - 原 vault：44 个内容目录、209 篇正文（排除 `assets/`、`sortspec.md`）、41 个 `sortspec.md`（含根）、35 个 folder note（不特殊）。
    - labs：**54 个 POM**（根 labs + 53 内容模块）；**9 个纯 pom 聚合目录**（core-features、memory、model-context-protocol、retrieval-augmented-generation、tool-calling、integrations、model-providers、model-apis、upgrading）；**44 个 jar 项目**（35 个原始叶子 + 9 个 `*-tests` 容器）。
-   - **44 个启动类/application.properties、209 个测试类、0 个 `.iml`**。9 个容器名：`core-features-tests`, `memory-tests`, `model-context-protocol-tests`, `retrieval-augmented-generation-tests`, `tool-calling-tests`, `integrations-tests`, `model-providers-tests`, `model-apis-tests`, `upgrading-tests`。
-   - 实跑：209 tests passed, 0 skipped；44 个模块的 Tomcat 随机端口启动。 
+   - **44 个启动类、44 个 `application.yml`（固定端口 8080–8123）、209 个测试类、0 个 `.iml`**。9 个容器名：`core-features-tests`, `memory-tests`, `model-context-protocol-tests`, `retrieval-augmented-generation-tests`, `tool-calling-tests`, `integrations-tests`, `model-providers-tests`, `model-apis-tests`, `upgrading-tests`。
+   - 实跑：209 tests passed, 0 skipped；44 个模块的 Tomcat 随机端口启动。直接运行启动类时分别监听各自的固定端口（如 `OverviewApplication` → 8080）。
 5. 不要声称 `.idea` 的绿色运行按钮已在未打开 IDE 的情况下实测；只能报告 Maven 已验证、新容器是 jar 因而 IDEA 会分配输出路径。若用户实际点击失败，清掉陈旧 `.iml` → IDEA **Reload All Maven Projects**。
 
 ## 七、不能踩的坑（均为本次实际遇到并修复）
@@ -260,11 +270,13 @@ class AIConceptsTest {
 10. **不要生成/保留陈旧 `.idea` 产物**：`.iml`（如 core-features.iml）只是旧手动标记，不是源码也不参与 Maven，发现后删它及 `.idea/modules.xml` 引用。`.gitignore` 已忽略它们；重新打开项目即可恢复模块。
 11. **不要覆盖用户已有 labs**：当前 labs 可能已有用户手工改动（根 POM、测试等）；重新生成先到临时路径对比，不原地重写。脚本拒绝 existing output 是保护，不是错误。
 12. **验证完清 target**，不要清用户 `.idea/workspace.xml` 等；若用户已启动 app，先让其 stop 再重跑。没有 Controller 的 404 不代表启动失败。
+13. **配置文件用 YAML，端口按 reactor 预序分配**：不要退回 `.properties`，不要按目录字母序或从每个父模块重新从 8080 开始。用根 sortspec 的模块顺序深度优先遍历，只给 jar 应用编号；否则多个应用会抢同一端口。测试用 `RANDOM_PORT`，不受固定端口影响。
 
 ## 八、脚本与测试
 
 - `scripts/obsidian_doc_labs.py`：发现目录、规划/生成所有 POM/Java/资源文件，默认参数产出上表基线。
 - `tests/test_obsidian_doc_labs.py`：离线回归测试（混合父目录→合成容器、包名、注解、URL、拒绝覆盖、dry-run）。
+- `references/spring-ai-2.1.1-ports.md`：Spring AI 2.1.1 44 个应用完整静态端口映射。
 
 修改脚本后运行：
 

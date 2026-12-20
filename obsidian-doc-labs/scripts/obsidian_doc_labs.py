@@ -116,6 +116,7 @@ class Module:
     kind: str  # aggregator | app | tests-container
     source_name: str
     app_class: str | None = None
+    server_port: int | None = None
     modules: list[str] = field(default_factory=list)
     docs: list["DocTest"] = field(default_factory=list)
 
@@ -361,6 +362,25 @@ def build_plan(args: argparse.Namespace) -> Plan:
     root_children += sorted((c for c in children[""] if c not in root_children), key=str.casefold)
     root_modules = [PurePosixPath(slug_by_rel[c]).name for c in root_children]
 
+    # Allocate HTTP ports to the jar applications in Maven reactor pre-order
+    # (root modules in navigation order, then each aggregator's modules in
+    # document order). This is also the order in which Maven lists 'Building'.
+    by_artifact = {module.artifact_id: module for module in modules.values()}
+
+    def reactor_preorder(artifact_id: str):
+        module = by_artifact[artifact_id]
+        yield module
+        for child_artifact in module.modules:
+            yield from reactor_preorder(child_artifact)
+
+    reactor_modules: list[Module] = []
+    for artifact in root_modules:
+        reactor_modules.extend(reactor_preorder(artifact))
+    app_modules = [module for module in reactor_modules if module.packaging == "jar"]
+    assert len(app_modules) == sum(module.app_class is not None for module in modules.values())
+    for offset, module in enumerate(app_modules):
+        module.server_port = 8080 + offset
+
     # Make sure no generated source path crosses the Windows legacy limit.
     max_len = 0
     for module in modules.values():
@@ -549,6 +569,16 @@ class {test.class_name} {{
 """
 
 
+def application_yml(module: Module) -> str:
+    return (
+        "server:\n"
+        f"  port: {module.server_port}\n"
+        "spring:\n"
+        "  application:\n"
+        f"    name: {module.artifact_id}\n"
+    )
+
+
 GITIGNORE = """target/
 .idea/
 *.iml
@@ -571,7 +601,7 @@ def write_plan(plan: Plan) -> None:
             if module.app_class is not None:
                 pkg = Path(*module.package.split("."))
                 files.append((base / "src/main/java" / pkg / f"{module.app_class}.java", application_java(module)))
-                files.append((base / "src/main/resources/application.properties", f"spring.application.name={module.artifact_id}\n"))
+                files.append((base / "src/main/resources/application.yml", application_yml(module)))
             for test in module.docs:
                 pkg = Path(*test.package.split("."))
                 files.append((base / "src/test/java" / pkg / f"{test.class_name}.java", test_java(test)))
@@ -614,6 +644,7 @@ def summary(plan: Plan) -> dict:
             {
                 "dir": m.rel, "artifactId": m.artifact_id, "packaging": m.packaging,
                 "kind": m.kind, "package": m.package, "appClass": m.app_class,
+                "serverPort": m.server_port,
                 "modules": m.modules, "tests": [t.class_name for t in m.docs],
             }
             for m in plan.modules.values()

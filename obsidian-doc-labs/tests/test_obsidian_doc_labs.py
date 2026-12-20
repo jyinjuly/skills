@@ -25,7 +25,7 @@ class ObsidianDocLabsTests(unittest.TestCase):
     def make_vault(self, root: Path) -> Path:
         vault = root / "vault"
         (vault / ".obsidian").mkdir(parents=True)
-        write(vault / "sortspec.md", "---\nsorting-spec: |-\n  Core Features\n  Overview\n---\n")
+        write(vault / "sortspec.md", "---\nsorting-spec: |-\n  Overview\n  Core Features\n---\n")
         write(vault / "Overview/Overview.md")
         write(vault / "Overview/AI Concepts.md")
         write(vault / "Core Features/Core Features.md")
@@ -63,7 +63,7 @@ class ObsidianDocLabsTests(unittest.TestCase):
                 "applications": 5, "tests": 9,
             })
             self.assertEqual(plan.inherited_docs_count, 4)
-            self.assertEqual(plan.root_modules, ["core-features", "overview"])
+            self.assertEqual(plan.root_modules, ["overview", "core-features"])
             LABS.write_plan(plan)
             out = vault / "labs"
             self.assertTrue((out / "pom.xml").exists())
@@ -94,10 +94,31 @@ class ObsidianDocLabsTests(unittest.TestCase):
             self.assertIn("package com.example.labs.corefeatures;", app.read_text(encoding="utf-8"))
             self.assertTrue((out / "core-features/agents/src/main/java/com/example/labs/corefeatures/agents/AgentsApplication.java").exists())
             self.assertTrue((out / "core-features/memory/session-api/src/main/java/com/example/labs/corefeatures/memory/sessionapi/SessionAPIApplication.java").exists())
+            # YAML configuration and deterministic sequential ports in Maven
+            # reactor pre-order: overview first, then Core Features' jar apps.
             self.assertEqual(
-                (out / "overview/src/main/resources/application.properties").read_text(encoding="utf-8"),
-                "spring.application.name=overview\n",
+                (out / "overview/src/main/resources/application.yml").read_text(encoding="utf-8"),
+                "server:\n  port: 8080\nspring:\n  application:\n    name: overview\n",
             )
+            self.assertEqual(
+                (out / "core-features/memory/session-api/src/main/resources/application.yml").read_text(encoding="utf-8"),
+                "server:\n  port: 8081\nspring:\n  application:\n    name: session-api\n",
+            )
+            self.assertEqual(
+                (out / "core-features/memory/memory-tests/src/main/resources/application.yml").read_text(encoding="utf-8"),
+                "server:\n  port: 8082\nspring:\n  application:\n    name: memory-tests\n",
+            )
+            self.assertEqual(
+                (out / "core-features/agents/src/main/resources/application.yml").read_text(encoding="utf-8"),
+                "server:\n  port: 8083\nspring:\n  application:\n    name: agents\n",
+            )
+            self.assertEqual(
+                (out / "core-features/core-features-tests/src/main/resources/application.yml").read_text(encoding="utf-8"),
+                "server:\n  port: 8084\nspring:\n  application:\n    name: core-features-tests\n",
+            )
+            self.assertEqual(list(out.rglob("application.properties")), [])
+            ports = sorted(m.server_port for m in plan.modules.values() if m.server_port is not None)
+            self.assertEqual(ports, [8080, 8081, 8082, 8083, 8084])
             self.assertFalse((out / "core-features/src/main").exists())
 
             # Advanced-URI spelling, including the fullwidth punctuation note.
