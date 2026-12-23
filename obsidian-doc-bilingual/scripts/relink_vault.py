@@ -27,6 +27,17 @@ script usable for any static documentation site.
 
 Table cells escape the alias separator (``\\|``) because an unescaped
 ``|`` inside a table would split the cell.
+
+Existing heading links in table cells are also upgraded when they are missing
+an alias. Obsidian otherwise renders them as ``Page > Heading`` (or exposes
+the whole bilingual heading), which makes compact tables hard to read:
+
+    [[Page#标题（Heading）]]
+      -> [[Page#标题（Heading）\\|标题]]
+
+For bilingual headings, the alias uses the Chinese part on the Chinese main
+side and the part inside the full-width parentheses in an English original
+fold. Plain note links and block-anchor links are left alone.
 """
 
 from __future__ import annotations
@@ -53,7 +64,9 @@ FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|$)", re.S)
 SOURCE_RE = re.compile(r"(?m)^source:\s*(.+?)\s*$")
 LINK_MODE_RE = re.compile(r"(?m)^link_mode:\s*(\S+)\s*$")
 LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
+WIKILINK_RE = re.compile(r"(?<!\\)(!?)\[\[([^\[\]\n]+?)\]\]")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+BILINGUAL_HEADING_RE = re.compile(r"^(.+?)（([^（）]+)）$")
 LIST_ITEM_RE = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 TRAILING_BLOCK_ID_RE = re.compile(r"(?:^|\s)\^([A-Za-z0-9-]+)\s*$")
@@ -884,11 +897,119 @@ def ensure_block_anchor(
 
 
 def is_table_line(line: str) -> bool:
-    return bool(re.match(r"^\s*(?:>\s*)?\|", line))
+    return bool(re.match(r"^\s*(?:>\s*)*\|", line))
 
 
 def is_image_link(line: str, start: int) -> bool:
     return start > 0 and line[start - 1] == "!"
+
+
+def mask_inline_code(line: str) -> str:
+    """Blank inline code spans while preserving the line length and offsets."""
+    chars = list(line)
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] != "`":
+            index += 1
+            continue
+        end = index
+        while end < length and line[end] == "`":
+            end += 1
+        run_length = end - index
+        search = end
+        close = -1
+        while search < length:
+            if line[search] != "`":
+                search += 1
+                continue
+            close_end = search
+            while close_end < length and line[close_end] == "`":
+                close_end += 1
+            if close_end - search == run_length:
+                close = close_end
+                break
+            search = close_end
+        if close < 0:
+            index = end
+        else:
+            chars[index:close] = " " * (close - index)
+            index = close
+    return "".join(chars)
+
+
+def table_heading_alias(fragment: str, *, english_fold: bool) -> str:
+    """Choose a compact display alias for a bilingual heading fragment."""
+    match = BILINGUAL_HEADING_RE.match(fragment)
+    if match:
+        alias = match.group(2) if english_fold else match.group(1)
+    else:
+        alias = fragment
+    # A literal pipe would terminate the alias in a table cell.
+    return alias.strip().replace("|", r"\|")
+
+
+def ensure_table_heading_aliases(
+    text: str,
+    *,
+    label: str,
+    changes: list[str],
+) -> tuple[str, bool]:
+    """Add aliases to existing heading wikilinks inside table rows.
+
+    Only same-line table rows outside fenced code are considered. A link that
+    already has any alias (raw ``|`` or table-safe ``\\|``) is left untouched.
+    """
+    normalized = text.replace("\r\n", "\n")
+    lines = normalized.split("\n")
+    in_fence = False
+    changed = False
+
+    for index, original_line in enumerate(lines):
+        stripped = original_line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not is_table_line(original_line):
+            continue
+
+        masked = mask_inline_code(original_line)
+        matches = list(WIKILINK_RE.finditer(masked))
+        if not matches:
+            continue
+        new_line = original_line
+        for match in reversed(matches):
+            if match.group(1) == "!":
+                continue
+            inner = original_line[match.start(2) : match.end(2)]
+            if "|" in inner:
+                continue
+            _, separator, fragment = inner.partition("#")
+            if not separator or not fragment or fragment.startswith("^"):
+                continue
+
+            alias = table_heading_alias(
+                fragment,
+                english_fold=enclosing_fold_start(lines, index) is not None,
+            )
+            if not alias:
+                continue
+            replacement = f"[[{inner}\\|{alias}]]"
+            new_line = (
+                new_line[: match.start()] + replacement + new_line[match.end() :]
+            )
+            changed = True
+            changes.append(
+                f"{label}: {original_line[match.start():match.end()]} -> {replacement}"
+            )
+        lines[index] = new_line
+
+    result = "\n".join(lines)
+    if text.endswith("\n") and not result.endswith("\n"):
+        result += "\n"
+    if "\r\n" in text:
+        result = result.replace("\n", "\r\n")
+    return result, changed
 
 
 def iter_external_links(text: str):
@@ -1113,6 +1234,7 @@ def main() -> int:
 
     link_changes: list[str] = []
     block_changes: list[str] = []
+    alias_changes: list[str] = []
     warnings: list[str] = list(duplicates)
     block_failures: dict[tuple[Path, str], str] = {}
     block_resolutions: dict[tuple[Path, str], str] = {}
@@ -1151,7 +1273,12 @@ def main() -> int:
             block_failures=block_failures,
             block_resolutions=block_resolutions,
         )
-        if changed:
+        updated, aliases_changed = ensure_table_heading_aliases(
+            updated,
+            label=label,
+            changes=alias_changes,
+        )
+        if changed or aliases_changed:
             texts[path] = updated
             modified.add(path)
 
@@ -1160,18 +1287,22 @@ def main() -> int:
             with path.open("w", encoding="utf-8", newline="") as handle:
                 handle.write(texts[path])
 
-    if not link_changes and not block_changes:
+    if not link_changes and not block_changes and not alias_changes:
         print("No links to relink.")
     else:
         for entry in block_changes:
             print(entry)
         for entry in link_changes:
             print(entry)
+        for entry in alias_changes:
+            print(entry)
         suffix = " (dry run, no write)" if args.dry_run else ""
         if block_changes:
             print(f"Added {len(block_changes)} block id(s).{suffix}")
         if link_changes:
             print(f"Changed {len(link_changes)} link(s).{suffix}")
+        if alias_changes:
+            print(f"Aliased {len(alias_changes)} table heading link(s).{suffix}")
 
     if warnings:
         print("--- warnings ---")

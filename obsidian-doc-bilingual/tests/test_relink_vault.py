@@ -1,4 +1,4 @@
-"""Regression tests for relink_vault.py block-anchor support.
+"""Regression tests for relink_vault.py block-anchor and table-alias support.
 
 Run with:
     python -m unittest discover -s tests -v
@@ -215,6 +215,79 @@ class RelinkBlockAnchorTests(unittest.TestCase):
         self.assertIn("Changed 13 link(s). (dry run, no write)", output)
         self.assertEqual(before_page, self.read("Page.md"))
         self.assertEqual(before_other, self.read("Other.md"))
+
+    def test_existing_table_heading_links_get_aliases(self) -> None:
+        other = self.read("Other.md")
+        other += (
+            "\n表格外的标题链接保持不变：[[Page#小节一（Section One）]]\n"
+            "\n| 场景 | 值 |\n"
+            "| --- | --- |\n"
+            "| 中文标题 | [[Page#小节一（Section One）]] |\n"
+            "| 已有别名 | [[Page#小节一（Section One）\\|已有别名]] |\n"
+            "| 整篇笔记 | [[Page]] |\n"
+            "| 块锚点 | [[Page#^formats]] |\n"
+            "| 行内代码 | `[[Page#小节一（Section One）]]` |\n"
+            "\n"
+            "> [!quote]- 英文原文\n"
+            "> | Heading | Value |\n"
+            "> | --- | --- |\n"
+            "> | Section | [[Page#小节一（Section One）]] |\n"
+            "> | Existing alias | [[Page#小节一（Section One）\\|Existing alias]] |\n"
+            "> | Inline code | `[[Page#小节一（Section One）]]` |\n"
+        )
+        (self.root / "Other.md").write_text(other, encoding="utf-8")
+
+        code, output = self.run_script()
+        self.assertEqual(code, 0, output)
+        other_after = self.read("Other.md")
+        self.assertIn("表格外的标题链接保持不变：[[Page#小节一（Section One）]]", other_after)
+        self.assertIn("| 中文标题 | [[Page#小节一（Section One）\\|小节一]] |", other_after)
+        self.assertIn(
+            "| 已有别名 | [[Page#小节一（Section One）\\|已有别名]] |",
+            other_after,
+        )
+        self.assertIn("| 整篇笔记 | [[Page]] |", other_after)
+        self.assertIn("| 块锚点 | [[Page#^formats]] |", other_after)
+        self.assertIn("| 行内代码 | `[[Page#小节一（Section One）]]` |", other_after)
+        self.assertIn(
+            "> | Section | [[Page#小节一（Section One）\\|Section One]] |",
+            other_after,
+        )
+        self.assertIn(
+            "> | Existing alias | [[Page#小节一（Section One）\\|Existing alias]] |",
+            other_after,
+        )
+        self.assertIn(
+            "> | Inline code | `[[Page#小节一（Section One）]]` |", other_after
+        )
+        self.assertIn(
+            "Other.md: [[Page#小节一（Section One）]] -> "
+            "[[Page#小节一（Section One）\\|小节一]]",
+            output,
+        )
+        self.assertIn("Aliased 2 table heading link(s).", output)
+        self.assertIn("Changed 13 link(s).", output)
+
+        code2, output2 = self.run_script()
+        self.assertEqual(code2, 0, output2)
+        self.assertIn("No links to relink.", output2)
+        self.assertEqual(other_after, self.read("Other.md"))
+
+    def test_table_heading_alias_dry_run_does_not_write(self) -> None:
+        other = self.read("Other.md")
+        other += (
+            "\n| 场景 | 值 |\n"
+            "| --- | --- |\n"
+            "| 中文标题 | [[Page#小节一（Section One）]] |\n"
+        )
+        (self.root / "Other.md").write_text(other, encoding="utf-8")
+        before = self.read("Other.md")
+        code, output = self.run_script("--dry-run")
+        self.assertEqual(code, 0, output)
+        self.assertIn(
+            "Aliased 1 table heading link(s). (dry run, no write)", output
+        )
+        self.assertEqual(before, self.read("Other.md"))
 
     def test_unresolved_anchor_warns_and_keeps_external_link(self) -> None:
         other = self.read("Other.md")
