@@ -323,6 +323,23 @@ class RelinkBlockAnchorTests(unittest.TestCase):
         self.assertIn("[[Page#^existing-formats-id|格式表]]", self.read("Other.md"))
         self.assertNotIn("Added 6 block id(s).", output)
 
+    def test_duplicate_note_names_warn(self) -> None:
+        duplicate_dir = self.root / "Other Folder"
+        duplicate_dir.mkdir()
+        (duplicate_dir / "Page.md").write_text(
+            "---\n"
+            "title: 页面副本\n"
+            "source: https://example.com/docs/page-copy.html\n"
+            "---\n\n"
+            "# 页面副本\n",
+            encoding="utf-8",
+        )
+
+        code, output = self.run_script()
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate note name 'Page'", output)
+        self.assertIn("unique_note_names.py --check --show-links", output)
+
 
 if __name__ == "__main__":
     unittest.main()

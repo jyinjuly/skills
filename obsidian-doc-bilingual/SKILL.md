@@ -12,7 +12,7 @@ description: 抓取英文文档并翻译成中文，输出中英对照的 Markdo
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
 | `source` | 是 | 源文档。`https://` URL，或本地 `.html` / `.md` / `.adoc` 路径。 |
-| `target` | 是 | 目标笔记路径，通常是 vault 内的 `.md` 文件。父目录不存在时创建。 |
+| `target` | 是 | 目标笔记路径，通常是 vault 内的 `.md` 文件。父目录不存在时创建。写入前按“同名文档与命名唯一性”规则去重，最终路径以脚本输出的 `TARGET:` 为准。 |
 | `assets` | 否 | 图片目录，默认 `<target 所在目录>/assets`。 |
 | `layout` | 否 | 版式：`zh-fold`（默认，中文为主 + 折叠英文）或 `interleaved`（逐段交错）。 |
 | `link_mode` | 否 | 跨文档链接：`auto`（默认）、`source`（全部源站锚点）、`local`（全部本地标题/块锚点）。 |
@@ -45,12 +45,44 @@ skill 根目录的 `config.json` 是站点预设，脚本会自动读取：
 
 换到别的文档站时改这个文件即可；命令行 `--include/--exclude` 可临时覆盖。
 
+## 同名文档与命名唯一性
+
+Obsidian 的 `[[笔记]]`、`[[笔记#标题]]` 默认按文件名解析。不同目录出现同名 `.md` 时，短链接会产生歧义，甚至链到错误提供方。本 skill 的规则是：**只要 vault 内存在同名文档，就把同名文档重命名为 `<父目录名> <原文件名>.md`**；如果加上父目录名后仍然重名，就继续向前拼接更上层目录名，最后才用 `(2)` 之类的序号兜底。
+
+- `scripts/unique_note_names.py --check`：扫描带 `source` frontmatter 的翻译文档，列出同名分组；有同名时退出码为 1。`sortspec.md` 以及没有 `source` 的普通笔记不计入翻译文档分组。
+- `scripts/unique_note_names.py --check --show-links`：在检查结果后列出所有仍使用同名短名的 wikilink 位置，便于逐条判断旧链接应指向组内哪一篇。
+- `scripts/unique_note_names.py --target <target>`：写入前预检并“预定”目标路径。
+  - 没有同名文档：原样输出 `TARGET: ...`。
+  - 同名的是唯一一篇已有翻译文档：把已有文档改名为 `<父目录名> <原名>.md`（必要时继续加祖先目录前缀），同步更新全库 wikilink、同目录 `sortspec.md` 条目和 `.obsidian/workspace.json` 路径，并给新目标返回对应的父目录前缀名。
+  - 同名的是普通非翻译 Markdown：保留原文件不动，只把新目标改成父目录前缀名，并在 stderr 警告。
+  - 已经存在多个同名翻译文档：脚本拒绝自动改名（无法可靠判断旧的 `[[Chat]]` 原本指哪一篇），退出码为 2；此时先按下面的“已有同名组修复”处理，再继续。
+- `--dry-run` 可预览改名结果但不写入。
+
+**已有同名组修复**：绝对不能按文件名全局替换成某一个新名字。逐条确定旧 wikilink 的真实目标，证据优先级如下：
+
+1. 链接别名中的提供方名或标题文字（如 `[[Chat|Anthropic Chat]]`）。
+2. 所在文档及其目录的提供方上下文（提供方目录内的 `[[Chat|...]]` 通常指向本目录的 `Chat`）。
+3. 表格行或章节上下文：提供方总表按“提供方行”判断；Upgrading 文档按所在提供方小节判断；Audio Models 的实现列按源页顺序判断。
+4. 表内/页内标题锚点：如 Mistral AI 或 Ollama 的 `Chat` 文档中 `[[Chat#OpenAI API 兼容性…]]` 指向**本页自身**的小节；同一句里的 `[[Chat|Spring AI OpenAI]]` 才指向 OpenAI。不要仅因别名含 OpenAI 就误投到 OpenAI Chat。
+5. 仍无法判断时，读取该文档 frontmatter 的 `source` 源页，根据英文链接文字或表格行找到 href，再与候选目标文档的 `source` frontmatter 对应。
+
+确定目标后，把组内每一篇文档改名为 `<父目录名> <原名>.md`，同步修改全库 wikilink、`sortspec.md` 和 `.obsidian/workspace.json`；最后用 `--check` 复查，并校验所有链接目标文件存在、标题/块锚点存在。已有旧别名（例如某篇文档已临时改用别的名称）也要一并归一到最终文件名。
+
+```powershell
+$py = '<load_workspace_dependencies 返回的 python.exe>'
+$skill = Join-Path $env:USERPROFILE '.dsh\skills\obsidian-doc-bilingual'
+$names = Join-Path $skill 'scripts\unique_note_names.py'
+& $py $names --vault (Get-Location).Path --check --show-links
+& $py $names --vault (Get-Location).Path --target '<目标笔记相对路径>.md'
+```
+
 ## 执行流程
 
 ### 1. 预检
 
-- 读取 `target`（若存在）：非空且 `overwrite` 不为真时，用 `ask_user_question` 询问“覆盖 / 追加 / 换路径”，不要静默覆盖。
-- 确认 `target` 父目录存在，否则创建。
+- 先运行 `scripts/unique_note_names.py --vault <vault> --target <target>`，把输出的 `TARGET: ...` 作为最终 `target`；后续读取、取图片名、写入均用它。若脚本退出码为 2（已有同名组），先按“同名文档与命名唯一性”修复并重新预检。
+- 读取最终 `target`（若存在）：非空且 `overwrite` 不为真时，用 `ask_user_question` 询问“覆盖 / 追加 / 换路径”，不要静默覆盖。
+- 确认最终 `target` 父目录存在，否则创建。
 - 确认源文档可访问；本地文件先用 read 打开。
 
 ### 2. 抓取正文
@@ -172,6 +204,8 @@ $fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 
 默认 `link_mode: auto`：**按目标笔记当前是否已有内容**决定链接形式。`auto` 只在生成时判断；但每次翻译结束都会自动跑一次**全库链接维护**（见 5.6），把其它文档中指向新笔记的外链一并改掉，所以不需要记住谁引用了它。
 
+**命名唯一性**：所有本地 wikilink 都使用目标笔记的唯一文件名（预检和最终 `--check` 保证）。`relink_vault.py` 用目标文件名生成 `[[笔记]]`，所以目标按规则改名后，新链接会自动使用父目录前缀名。relink 若发现全库仍有同名翻译笔记，会在 warnings 输出 `duplicate note name ...`，此时先修复同名组再重跑。
+
 1. 先把源站相对链接解析成 vault 内目标笔记（`concepts.html` → 同目录 `Concepts.md`，`../tools/xxx.html` → `Reference/Tool Calling/Xxx.md`）。
 2. `auto` 判定：
    - **目标笔记不存在或为空**（0 字节或只有 frontmatter）→ 写**源站绝对 URL + 原锚点**，例如
@@ -217,7 +251,8 @@ $fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 
    ```powershell
    $py = '<load_workspace_dependencies 返回的 python.exe>'
-   $relink = '.dsh\skills\obsidian-doc-bilingual\scripts\relink_vault.py'
+   $skill = Join-Path $env:USERPROFILE '.dsh\skills\obsidian-doc-bilingual'
+   $relink = Join-Path $skill 'scripts\relink_vault.py'
    & $py $relink --vault (Get-Location).Path --dry-run
    & $py $relink --vault (Get-Location).Path
    ```
@@ -239,10 +274,13 @@ $fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 7. 同一跨文档/同页引用在中英文两侧都有链接（表格、折叠块同样适用）；只有一侧有链接的，补上另一侧；表格单元格内别名竖线写成 `\|`（`[[笔记#标题\|文字]]`、`[[笔记#^块ID\|文字]]`）。
 8. 块锚点：新增的 `^块ID` 在目标笔记中唯一，位置正确（图片/段落写块末尾，表格/提示框/列表/代码块独立成行且前后空行），`[[...#^ID]]` 能在目标笔记中找到对应 `^ID`；再次运行 `--dry-run` 应显示 `No links to relink.`。
 9. 表格内标题锚点：所有表格行（包括 `> |` 英文折叠表）中的 `[[笔记#标题…]]` 都必须显示别名，并使用 `\|`；中文主表用中文标题，英文折叠表用英文原标题。无别名的 `[[笔记#标题]]` 在表格内视为待修复；整篇笔记链接不要求补别名。修复后再次运行 `--dry-run`，应只显示 `No links to relink.`，不再报告 `Aliased … table heading link(s).`。
+10. 命名唯一性：运行 `scripts/unique_note_names.py --vault <vault> --check` 必须输出 `No duplicate translated note names.` 且退出码为 0；同一文件名不再对应多篇翻译文档，指向它们的 wikilink 均使用唯一文件名。若刚新增的笔记与已有笔记同名，先按“同名文档与命名唯一性”规则改名并更新所有链接，再交付。
 
 ### 7. 全库链接维护（每次必跑）
 
 写完并校验目标笔记后，执行 5.6 的脚本（`link_mode: source` 除外）。这是“A 文档不需要手动维护”的关键：B 翻译完成时，引用 B 的所有外链会被一次扫描改掉，非标题锚点也会自动在 B 的目标块上补 `^块ID`，表内已有的无别名标题锚点链接也会被补上别名。把脚本输出（新增块 ID 数、链接改动条数、补写的表内标题别名数、未匹配锚点）纳入汇报。
+
+若 relink 报告 `duplicate note name`，先按“同名文档与命名唯一性”修复再重跑；relink 不会替同名组猜测旧的 `[[Chat]]` 指哪一篇。
 
 ### 8. 汇报
 
@@ -286,6 +324,7 @@ $fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 - **TLS 证书失败**：抓取脚本加 `--insecure`（仅用于可信站点）。
 - **非标题锚点无法本地化**：脚本警告 `block anchor not matched` / `anchor not found` 时保留外链。若源页仍有该非标题 id，检查目标笔记是否保留了对应的英文原文、图注或 `alt`；也可以直接在目标块上手工加 `^原锚点`（表格/提示框/列表/代码块独立成行且前后空行，图片/段落可写行尾），再运行 relink 即可复用。
 - **Python 解释器**：始终用 `load_workspace_dependencies` 返回的路径，不要依赖 PATH 里的 `python`。
+- **同名笔记冲突**：预检脚本若报告已有同名组，不要直接写入或只改其中一篇；先按“同名文档与命名唯一性”逐条判定并修复，再运行 `--check` 确认退出码为 0。
 
 ## 全库链接维护（独立调用）
 
@@ -293,12 +332,26 @@ $fetcher = '.dsh\skills\obsidian-doc-bilingual\scripts\fetch_assets.py'
 
 ```powershell
 $py = '<load_workspace_dependencies 返回的 python.exe>'
-$relink = '.dsh\skills\obsidian-doc-bilingual\scripts\relink_vault.py'
+$skill = Join-Path $env:USERPROFILE '.dsh\skills\obsidian-doc-bilingual'
+$relink = Join-Path $skill 'scripts\relink_vault.py'
 & $py $relink --vault (Get-Location).Path --dry-run
 & $py $relink --vault (Get-Location).Path
 ```
 
 它会扫描全库、改写所有指向已翻译笔记的外链（不限域名），为非标题锚点在目标笔记中补 `^块ID`，并给表格内已有的标题锚点链接补别名；`--dry-run` 先看会改哪些。汇报新增块 ID 数、链接改动条数、补写的表内标题别名数与未匹配锚点。
+
+## 同名文档检查（独立调用）
+
+用户说“检查同名文档 / 文档重名 / 链接歧义”且没有给出 source 与 target 时，不要追问文档，直接执行：
+
+```powershell
+$py = '<load_workspace_dependencies 返回的 python.exe>'
+$skill = Join-Path $env:USERPROFILE '.dsh\skills\obsidian-doc-bilingual'
+$names = Join-Path $skill 'scripts\unique_note_names.py'
+& $py $names --vault (Get-Location).Path --check --show-links
+```
+
+`--check` 只报告同名翻译文档，`--show-links` 同时列出所有仍使用歧义短名的 wikilink。修复已有同名组时按“同名文档与命名唯一性”逐组判定每个旧链接的真实目标，不能盲目全局替换；新目标写入前继续用 `--target` 预先去重。
 
 ## 调用示例
 

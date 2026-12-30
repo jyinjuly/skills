@@ -1232,10 +1232,22 @@ def main() -> int:
             "body": body_of(text),
         }
 
+    name_groups: dict[str, list[Path]] = {}
+    for note in notes.values():
+        note_path = Path(note["path"])
+        name_groups.setdefault(note_path.stem.casefold(), []).append(note_path)
+    name_warnings = [
+        f"duplicate note name '{paths[0].stem}': "
+        + ", ".join(relative_label(path, root) for path in sorted(paths))
+        + " (run unique_note_names.py --check --show-links)"
+        for paths in name_groups.values()
+        if len(paths) > 1
+    ]
+
     link_changes: list[str] = []
     block_changes: list[str] = []
     alias_changes: list[str] = []
-    warnings: list[str] = list(duplicates)
+    warnings: list[str] = list(duplicates) + name_warnings
     block_failures: dict[tuple[Path, str], str] = {}
     block_resolutions: dict[tuple[Path, str], str] = {}
     modified: set[Path] = set()
